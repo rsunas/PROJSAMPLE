@@ -20,7 +20,9 @@ const App = () => {
   const { theme } = useThemeStore();
 
   const isAuthenticated = Boolean(authUser);
-  const isOnboarded = authUser?.isOnboarded;
+  // In development, allow bypassing onboarding so you can reach Chat directly for testing.
+  // This will be false in production builds because import.meta.env.DEV is only true locally.
+  const isOnboarded = import.meta.env.DEV ? true : authUser?.isOnboarded;
 
   if (isLoading) return <PageLoader />;
 
