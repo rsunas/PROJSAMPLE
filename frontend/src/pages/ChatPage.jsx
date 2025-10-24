@@ -20,6 +20,7 @@ import ChatLoader from "../components/ChatLoader";
 import CallButton from "../components/CallButton";
 
 const STREAM_API_KEY = import.meta.env.VITE_STREAM_API_KEY;
+const IS_DEV = import.meta.env.DEV;
 
 const ChatPage = () => {
   const { id: targetUserId } = useParams();
@@ -30,21 +31,41 @@ const ChatPage = () => {
 
   const { authUser } = useAuthUser();
 
-  const { data: tokenData } = useQuery({
+  const { data: tokenData, isLoading: tokenLoading, error: tokenError } = useQuery({
     queryKey: ["streamToken"],
     queryFn: getStreamToken,
     enabled: !!authUser, // this will run only when authUser is available
+    retry: false,
   });
+
+  const [error, setError] = useState(null);
 
   useEffect(() => {
     const initChat = async () => {
-      if (!tokenData?.token || !authUser) return;
-
+      if (!authUser) {
+        console.warn("Chat init: authUser not ready yet");
+        return;
+      }
+      if (!STREAM_API_KEY) {
+        const msg = "Missing Stream API key (VITE_STREAM_API_KEY). Set it in frontend/.env";
+        console.error(msg);
+        setError(msg);
+        setLoading(false);
+        return;
+      }
+      if (tokenError) {
+        console.error("Token fetch error:", tokenError);
+        setError("Failed to fetch Stream token from backend.");
+        setLoading(false);
+        return;
+      }
+      if (!tokenData?.token) {
+        console.warn("Chat init: token not available yet");
+        return;
+      }
       try {
         console.log("Initializing stream chat client...");
-
         const client = StreamChat.getInstance(STREAM_API_KEY);
-
         await client.connectUser(
           {
             id: authUser._id,
@@ -53,32 +74,23 @@ const ChatPage = () => {
           },
           tokenData.token
         );
-
-        //
         const channelId = [authUser._id, targetUserId].sort().join("-");
-
-        // you and me
-        // if i start the chat => channelId: [myId, yourId]
-        // if you start the chat => channelId: [yourId, myId]  => [myId,yourId]
-
         const currChannel = client.channel("messaging", channelId, {
           members: [authUser._id, targetUserId],
         });
-
         await currChannel.watch();
-
         setChatClient(client);
         setChannel(currChannel);
-      } catch (error) {
-        console.error("Error initializing chat:", error);
-        toast.error("Could not connect to chat. Please try again.");
+      } catch (err) {
+        console.error("Error initializing chat:", err);
+        setError(err?.message || String(err));
+        toast.error("Could not connect to chat. Please check console for details.");
       } finally {
         setLoading(false);
       }
     };
-
     initChat();
-  }, [tokenData, authUser, targetUserId]);
+  }, [tokenData, tokenError, authUser, targetUserId]);
 
   const handleVideoCall = () => {
     if (channel) {
@@ -92,7 +104,24 @@ const ChatPage = () => {
     }
   };
 
-  if (loading || !chatClient || !channel) return <ChatLoader />;
+  if (loading || (!chatClient && !error) || (!channel && !error)) return <ChatLoader />;
+
+  if (error) {
+    return (
+      <div className="p-6">
+        <h2 className="text-xl font-semibold mb-2">Chat failed to load</h2>
+        <p className="mb-4">{String(error)}</p>
+        {IS_DEV && (
+          <details className="text-sm text-gray-600">
+            <summary>Debug info</summary>
+            <pre>STREAM_API_KEY: {String(STREAM_API_KEY)}</pre>
+            <pre>tokenData: {JSON.stringify(tokenData)}</pre>
+            <pre>authUser: {JSON.stringify(authUser)}</pre>
+          </details>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="h-[93vh]">
